@@ -129,6 +129,32 @@ function Run-Cmd([string]$cmdline) {
     return (Run-Exe 'cmd.exe' ('/c ' + $cmdline))
 }
 
+function Invoke-MiniDump {
+    # 直接启动 rundll32 做 comsvcs MiniDump（不经 cmd：避免逗号被拆成缺条目的入口名，且能等待转储完成）
+    param([string]$dll, [int]$procId, [string]$outFile, [int]$timeoutMs)
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = Join-Path $env:SystemRoot 'System32\rundll32.exe'
+        $psi.Arguments = $dll + ', MiniDump ' + $procId + ' ' + $outFile + ' full'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        [void]$p.Start()
+        if (-not $p.WaitForExit($timeoutMs)) {
+            try { $p.Kill() } catch {}
+            $p.Dispose()
+            return @{ Code = -1; Err = 'timeout' }
+        }
+        $p.WaitForExit()
+        $code = $p.ExitCode
+        $p.Dispose()
+        return @{ Code = $code; Err = '' }
+    } catch {
+        return @{ Code = -1; Err = $_.Exception.Message }
+    }
+}
+
 function Parse-Bool([string]$s) {
     if ($s -match '^\s*true\s*$') { return 'Yes' }
     if ($s -match '^\s*false\s*$') { return 'No' }
@@ -2005,7 +2031,7 @@ function Get-M12Suspicious {
                 if ($dll.IndexOf(' ') -ge 0 -or $tmpDmp.IndexOf(' ') -ge 0) {
                     $note += 'dump-path-has-space;'
                 } else {
-                    $r = Run-Exe 'rundll32.exe' ($dll + ', MiniDump ' + $c.Pid + ' ' + $tmpDmp + ' full')
+                    $r = Invoke-MiniDump $dll ([int]$c.Pid) $tmpDmp 180000
                 }
                 $sz = [int64]-1
                 if (Test-Path -LiteralPath $tmpDmp) { try { $sz = (Get-Item -LiteralPath $tmpDmp).Length } catch {} }
