@@ -56,9 +56,18 @@ def test_analyzer():
         write_f(os.path.join(d, "config", "etc", "passwd"), "root:x:0:0:root:/root:/bin/bash\n")
         write_f(os.path.join(d, "meta", "ioc.txt"), "203.0.113.9\nevil.example\n")
 
-        r = subprocess.run([PY, ANALYZER, d, "--start", "2026-12-24 00:00", "--end", "2026-12-24 23:59"],
+        arch_dir = os.path.join(d, "tmp_arch")
+        r = subprocess.run([PY, ANALYZER, d, "--start", "2026-12-24 00:00", "--end", "2026-12-24 23:59",
+                            "--archive-dir", arch_dir],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         assert r.returncode == 0, r.stdout + r.stderr
+        assert "archive=" in r.stdout, "no archive line: " + r.stdout
+        import tarfile
+        archs = [x for x in os.listdir(arch_dir) if x.startswith("ir_analysis_") and x.endswith(".tar.gz")]
+        assert archs, "analysis archive missing"
+        with tarfile.open(os.path.join(arch_dir, archs[0]), "r:gz") as tf:
+            names = tf.getnames()
+        assert "analysis.md" in names and "timeline.csv" in names and "ioc_hits.csv" in names, names
         out = os.path.join(d, "analysis")
         md = open(os.path.join(out, "analysis.md"), encoding="utf-8").read()
         tl = open(os.path.join(out, "timeline.csv"), encoding="utf-8-sig").read()
@@ -121,6 +130,7 @@ def test_collector_bash():
 
         msys_root = to_msys_path(d)
         msys_out = to_msys_path(os.path.join(d, "out"))
+        msys_arch = to_msys_path(os.path.join(d, "arch"))
         script = r'''
 set -e
 export IR_ROOT="$1"
@@ -129,8 +139,8 @@ cd "$2/.."
 bash "$3" -o "$4" -s "2026-12-24 00:00" -e "2026-12-24 23:59" -n
 '''
         # 通过 bash -c 执行，参数传路径
-        cmd = [bash, "-c", 'export IR_ROOT="$1"; export PATH="/usr/bin:/bin:/mingw64/bin:$PATH"; bash "$2" -o "$3" -s "2026-12-24 00:00" -e "2026-12-24 23:59" -n',
-               "_", msys_root, to_msys_path(COLLECT), msys_out]
+        cmd = [bash, "-c", 'export IR_ROOT="$1"; export IR_TMP_DIR="$4"; export PATH="/usr/bin:/bin:/mingw64/bin:$PATH"; bash "$2" -o "$3" -s "2026-12-24 00:00" -e "2026-12-24 23:59" -n',
+               "_", msys_root, to_msys_path(COLLECT), msys_out, msys_arch]
         env = dict(os.environ)
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, env=env)
         assert r.returncode == 0, "collector run failed: " + (r.stdout + r.stderr)[-2000:]
@@ -146,6 +156,12 @@ bash "$3" -o "$4" -s "2026-12-24 00:00" -e "2026-12-24 23:59" -n
         assert os.path.exists(os.path.join(out_dir, "history", "root", ".bash_history")), "history not copied"
         cron_txt = open(os.path.join(out_dir, "persistence", "cron.txt"), encoding="utf-8", errors="replace").read()
         assert "evil.sh" in cron_txt, "cron not collected"
+        arch_path = os.path.join(d, "arch", "out.tar.gz")
+        assert os.path.exists(arch_path), "collector archive missing"
+        import tarfile
+        with tarfile.open(arch_path, "r:gz") as tf:
+            names = tf.getnames()
+        assert any(x.endswith("summary.md") for x in names) and any(x.endswith("logs/var/log/auth.log") for x in names), names[:10]
         print("bash collector mock OK")
     finally:
         shutil.rmtree(d, ignore_errors=True)

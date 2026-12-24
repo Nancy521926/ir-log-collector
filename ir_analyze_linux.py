@@ -16,6 +16,8 @@ import json
 import os
 import re
 import sys
+import tarfile
+import tempfile
 import time
 from collections import Counter
 
@@ -141,12 +143,14 @@ def classify(rel):
 
 
 class Analyzer(object):
-    def __init__(self, root, start, end, ioc_file, out_dir):
+    def __init__(self, root, start, end, ioc_file, out_dir, archive_dir=None, no_archive=False):
         self.root = os.path.abspath(root)
         self.start = start
         self.end = end
         self.ioc_file = ioc_file
         self.out_dir = os.path.abspath(out_dir)
+        self.archive_dir = archive_dir
+        self.no_archive = no_archive
         self.ref = int((start + end) // 2) if (start is not None and end is not None) else int(time.time())
         self.events = []
         self.hits = []
@@ -495,6 +499,31 @@ class Analyzer(object):
         L.append("- 未解析 evtx/journal JSON；journal 以 short-iso 文本行解析。")
         return "\n".join(L) + "\n"
 
+    def archive_outputs(self):
+        """把 analysis.md / timeline.csv / ioc_hits.csv 打包到 tmp 目录（默认 /tmp），返回压缩包路径。"""
+        if self.no_archive:
+            return None
+        try:
+            d = self.archive_dir
+            if not d:
+                d = "/tmp" if (os.path.isdir("/tmp") and os.access("/tmp", os.W_OK)) else tempfile.gettempdir()
+            os.makedirs(d, exist_ok=True)
+            base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(os.path.normpath(self.root)))[:40] or "case"
+            path = os.path.join(d, "ir_analysis_%s_%s.tar.gz" % (base, time.strftime("%Y%m%d_%H%M%S")))
+            n = 1
+            while os.path.exists(path):
+                path = os.path.join(d, "ir_analysis_%s_%s_%d.tar.gz" % (base, time.strftime("%Y%m%d_%H%M%S"), n))
+                n += 1
+            with tarfile.open(path, "w:gz") as tf:
+                for name in ("analysis.md", "timeline.csv", "ioc_hits.csv"):
+                    p = os.path.join(self.out_dir, name)
+                    if os.path.exists(p):
+                        tf.add(p, arcname=name)
+            return path
+        except Exception as e:
+            log("warn: archive failed: %s" % e)
+            return None
+
     def run(self):
         self.load_iocs()
         self.walk()
@@ -502,6 +531,9 @@ class Analyzer(object):
         print("analyzed: files=%d events=%d ioc_hits=%d out=%s" % (self.files_scanned, len(self.events), len(self.hits), self.out_dir))
         print("timeline=%s" % tpath)
         print("hits=%s" % hpath)
+        apath = self.archive_outputs()
+        if apath:
+            print("archive=%s" % apath)
 
 
 def main(argv=None):
@@ -512,6 +544,8 @@ def main(argv=None):
     ap.add_argument("--end", default=None, help='时间窗结束 "YYYY-MM-DD HH:MM"')
     ap.add_argument("--ioc", default=None, help="IOC 文件（默认读取 <采集目录>/meta/ioc.txt）")
     ap.add_argument("--out", default=None, help="输出目录（默认 <采集目录>/analysis）")
+    ap.add_argument("--archive-dir", default=None, help="分析结果压缩包输出目录（默认 /tmp）")
+    ap.add_argument("--no-archive", action="store_true", help="不生成分析结果压缩包")
     args = ap.parse_args(argv)
 
     if not os.path.isdir(args.collect_dir):
@@ -528,7 +562,8 @@ def main(argv=None):
         return 2
 
     out_dir = args.out or os.path.join(args.collect_dir, "analysis")
-    az = Analyzer(args.collect_dir, start, end, args.ioc, out_dir)
+    az = Analyzer(args.collect_dir, start, end, args.ioc, out_dir,
+                  archive_dir=args.archive_dir, no_archive=args.no_archive)
     az.run()
     return 0
 

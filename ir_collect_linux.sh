@@ -12,6 +12,9 @@ WIN_START_EPOCH=""; WIN_END_EPOCH=""; WIN_START_YEAR=0; WIN_START_MONTH=0
 IOC_FILE=""
 MAX_MB=200; TAIL_MB=20; TOTAL_CAP_MB=400
 NO_JOURNAL=0
+NO_ARCHIVE=0
+ARCHIVE_DIR="${IR_TMP_DIR:-/tmp}"
+ARCHIVE_PATH=""
 USE_PY=0
 OUT_BYTES=0
 MAX_BYTES=$((MAX_MB * 1024 * 1024))
@@ -31,6 +34,8 @@ ir_collect_linux.sh v$VERSION — 轻量 Linux 应急响应取证采集器
   -t, --tail-mb N          超过上限时保留尾部 MB（默认 20）
   -c, --total-cap-mb N     输出总量软上限 MB（默认 400，0=不限）
   -n, --no-journal         不采集 systemd journal
+  -z, --no-archive         不把输出目录打包成 tar.gz
+      --archive-dir DIR    压缩包目录（默认 /tmp，可用环境变量 IR_TMP_DIR 覆盖）
   -h, --help               显示帮助
 
 示例:
@@ -38,6 +43,7 @@ ir_collect_linux.sh v$VERSION — 轻量 Linux 应急响应取证采集器
 说明:
   只读采集，不改动系统；建议 root 运行（非 root 会跳过不可读文件并记入 errors.txt）。
   输出目录结构：meta/ logs/ config/ history/ persistence/ proc/ containers/ snapshots/ db/ summary.md errors.txt skipped_big.txt manifest.sha256
+  采集结束默认把整个输出目录打包为 /tmp/<输出目录名>.tar.gz，并打印 archive=<路径>（-z 关闭）。
 EOF
 }
 
@@ -181,6 +187,8 @@ parse_args() {
       -t|--tail-mb) TAIL_MB="${2:-}"; shift 2 ;;
       -c|--total-cap-mb) TOTAL_CAP_MB="${2:-}"; shift 2 ;;
       -n|--no-journal) NO_JOURNAL=1; shift ;;
+      -z|--no-archive) NO_ARCHIVE=1; shift ;;
+      --archive-dir) ARCHIVE_DIR="${2:-/tmp}"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -574,6 +582,28 @@ do_manifest() {
   fi
 }
 
+# 采集完成后把整个输出目录打包到 ARCHIVE_DIR（默认 /tmp）
+do_archive() {
+  [ "$NO_ARCHIVE" -eq 1 ] && return 0
+  if ! command -v tar >/dev/null 2>&1; then
+    log_err "tar not found: archive skipped"; return 0
+  fi
+  mkdir -p "$ARCHIVE_DIR" 2>/dev/null || { log_err "cannot create archive dir: $ARCHIVE_DIR"; return 0; }
+  local base path
+  base=$(basename "$OUT")
+  path="$ARCHIVE_DIR/${base}.tar.gz"
+  [ -e "$path" ] && path="$ARCHIVE_DIR/${base}_$(date +%H%M%S).tar.gz"
+  if tar -czf "$path" -C "$(dirname "$OUT")" "$base" 2>/dev/null; then
+    ARCHIVE_PATH="$path"
+    printf 'archive=%s\n' "$path" | tee -a "$OUT/run_info.txt"
+    printf 'archive=%s\n' "$path"
+  else
+    rm -f "$path"
+    log_err "archive failed: $path"
+  fi
+  return 0
+}
+
 run_mod() {
   local name="$1"; shift
   local t0 t1 rc
@@ -603,6 +633,7 @@ main() {
   run_mod "M8 ioc" do_ioc
   do_summary
   do_manifest
+  run_mod "M9 archive" do_archive
 }
 
 if [ "${IR_NO_MAIN:-0}" != "1" ]; then

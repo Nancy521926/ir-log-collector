@@ -60,6 +60,8 @@ sudo ./ir_collect_linux.sh -s "2026-12-24 00:00" -e "2026-12-24 23:59" -i ioc.tx
 python3 ir_analyze_linux.py /tmp/ir_case --start "2026-12-24 00:00" --end "2026-12-24 23:59" --ioc ioc.txt
 ```
 
+**压缩输出**：采集结束默认把整个输出目录打包成 `/tmp/<输出目录名>.tar.gz`（`-z/--no-archive` 关闭，`--archive-dir DIR` 或环境变量 `IR_TMP_DIR` 改目录），stdout 打印 `archive=<路径>`；分析器默认把 `analysis.md / timeline.csv / ioc_hits.csv` 打包成 `/tmp/ir_analysis_<采集目录名>_<时间>.tar.gz`（`--no-archive` 关闭，`--archive-dir DIR` 改目录），stdout 打印 `archive=<路径>`。
+
 参数（`./ir_collect_linux.sh -h`）：
 
 | 参数 | 默认 | 说明 |
@@ -72,6 +74,8 @@ python3 ir_analyze_linux.py /tmp/ir_case --start "2026-12-24 00:00" --end "2026-
 | `-t, --tail-mb` | 20 | 截尾时保留的尾部 MB |
 | `-c, --total-cap-mb` | 400 | 输出总量软上限 MB（0=不限） |
 | `-n, --no-journal` | 关 | 不采集 systemd journal |
+| `-z, --no-archive` | 关 | 不把采集输出打包成 `/tmp/<输出目录名>.tar.gz` |
+| `--archive-dir DIR` | `/tmp` | 压缩包输出目录（也可用 `IR_TMP_DIR` 环境变量覆盖） |
 
 采集内容（只读，按模块记录到 `run_info.txt`；失败写 `errors.txt`）：
 - **meta/**：`host.txt`（主机/内核/发行版/CPU/内存/磁盘/SELinux）、`network.txt`（ip addr/route/neigh、ss 连接、resolv.conf、hosts、ARP、iptables/nft/firewalld/ufw）、`users.txt`（passwd、last/lastb、who、sudo 组、/proc/modules）
@@ -184,7 +188,7 @@ ir_logs_<host>_<ts>\
 
 ## 版本
 
-- Linux v1.0（2026-12-24）：新增 Linux 版——`ir_collect_linux.sh`（bash 采集：时间窗过滤日志、/etc 与家目录配置与历史、cron/systemd/ld.so.preload 持久化、进程网络、容器、LVM/btrfs/ZFS 快照、数据库线索、IOC 命中、manifest.sha256）+ `ir_analyze_linux.py`（标准库离线分析：SSH/sudo/Web 可疑请求/审计事件时间线 + IOC 命中）；`tests/test_linux.py`（bash -n + analyzer mock + Git Bash 伪造根目录采集）通过，输出 `TEST_LINUX OK`。
+- Linux v1.0（2026-12-24）：新增 Linux 版——`ir_collect_linux.sh`（bash 采集：时间窗过滤日志、/etc 与家目录配置与历史、cron/systemd/ld.so.preload 持久化、进程网络、容器、LVM/btrfs/ZFS 快照、数据库线索、IOC 命中、manifest.sha256；采集结束默认打包至 `/tmp/<输出目录名>.tar.gz`）+ `ir_analyze_linux.py`（标准库离线分析：SSH/sudo/Web 可疑请求/审计事件时间线 + IOC 命中；默认把分析产物打包至 `/tmp/ir_analysis_<目录名>_<时间>.tar.gz`）；`tests/test_linux.py`（bash -n + analyzer mock + Git Bash 伪造根目录采集，含压缩包校验）通过，输出 `TEST_LINUX OK`。
 - v1.4（2026-12-24）：四项补齐——M12 可疑进程内存转储与样本（Top N 评分、`proc\memory\`、`samples\`、`suspicious_processes.csv`）、浏览器全 Profile（Edge/Chrome/Firefox 的 History/Cookies/Login Data/Web Data/bookmarks 等）、M13 域控/容器线索（`domain\`：NTDS/GPO/SYSVOL，`meta\containers.txt`）、`ir_parse.py` 纯标准库结构化解析（hive→自启/服务/UserAssist/Amcache，浏览器 SQLite→历史/下载）；分析器自动调用并把解析摘要写进 `analysis.md`；GUI 增加「转储可疑进程内存并拷贝样本」勾选。已验证：M12 单测（ps_test8 候选 score5，minidump 996959B、样本 491520B、sha256 正常）、ir_parse 解析 out_v14 数据（autoruns=78 services=717 userassist=132 amcache=2 browser=1）、`test_gui` 通过。
 - v1.3（2026-12-24）：新增 M10 磁盘工件（VSS 快照 → `disk\$MFT`、`$UsnJrnl_J.csv`、`SRUDB.dat`、`Amcache.hve`）与 M11 内存镜像（`-MemDump` + 内置 `tools\winpmem_mini_x64_rc2.exe`，GUI 高级选项勾选）；实机跑通：`$MFT` 407.8MB/3 runs、USN CSV 67.5MB、errors 0、快照自动删除。
 - v1.2（2026-12-24）：完善 M9 补充取证——新增完整注册表 hive 导出（registry_hives\）、Defender 状态与排除项、BITS 任务、WLAN 配置、浏览器历史/书签、PowerShell 转录；与开源 DFIR 工具（Velociraptor、DFIR-ORC、Live-Forensicator、artifactcollector、KAPE）的取证覆盖面做了对照补齐（材料来源见下）。
