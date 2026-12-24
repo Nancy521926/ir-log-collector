@@ -4,7 +4,7 @@
 # 依赖：bash、coreutils、grep、sed、awk、find、sha256sum；python3 可选（用于日志时间窗过滤）
 set -u
 
-VERSION="1.2"
+VERSION="1.3"
 R="${IR_ROOT:-}"          # 仅测试用：伪造根目录；生产留空
 OUT=""
 WIN_START=""; WIN_END=""
@@ -26,10 +26,10 @@ usage() {
 ir_collect_linux.sh v$VERSION — 轻量 Linux 应急响应取证采集器
 
 用法: $0 [选项]
-  -o, --out DIR            输出目录（默认 ./ir_logs_<主机名>_<时间>）
-  -s, --start "时间"       时间窗开始（本地时间，如 "2026-12-24 00:00" 或 "2026-12-24 00:00:00"）
+  -o, --out DIR            输出目录（默认 /tmp/ir_logs_<主机名>_<时间>，/tmp 不可写则当前目录）
+  -s, --start "时间"       时间窗开始（本地时间，默认最近 24 小时）
   -e, --end "时间"         时间窗结束（默认当前时间）
-  -i, --ioc FILE           IOC 文件（每行一个 IP/域名/URL 片段/URL/UA，失陷指标，用于重点排查）
+  -i, --ioc FILE           IOC 文件（默认自动找脚本同目录或当前目录的 ioc.txt）
   -m, --max-file-mb N      单文件上限 MB（默认 200，超过则截尾或跳过）
   -t, --tail-mb N          超过上限时保留尾部 MB（默认 20）
   -c, --total-cap-mb N     输出总量软上限 MB（默认 400，0=不限）
@@ -42,6 +42,7 @@ ir_collect_linux.sh v$VERSION — 轻量 Linux 应急响应取证采集器
   $0 -s "2026-12-24 00:00" -e "2026-12-24 12:00" -i ioc.txt -o /tmp/ir_case
 说明:
   只读采集，不改动系统；建议 root 运行（非 root 会跳过不可读文件并记入 errors.txt）。
+  不带任何参数直接运行等同：时间窗=最近 24 小时，输出到 /tmp/ir_logs_<主机名>_<时间>，自动打包到 /tmp。
   输出目录结构：meta/ logs/ config/ history/ persistence/ proc/ containers/ snapshots/ db/ summary.md errors.txt skipped_big.txt manifest.sha256
   采集结束默认把整个输出目录打包为 /tmp/<输出目录名>.tar.gz，并打印 archive=<路径>（-z 关闭）。
 EOF
@@ -200,8 +201,15 @@ parse_args() {
 
 init_run() {
   if [ -z "$OUT" ]; then
-    OUT="./ir_logs_$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9._-' | cut -c1-32)_$(date +%Y%m%d_%H%M%S)"
+    local _obase="${TMPDIR:-/tmp}"
+    [ -d "$_obase" ] && [ -w "$_obase" ] || _obase="."
+    OUT="${_obase%/}/ir_logs_$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9._-' | cut -c1-32)_$(date +%Y%m%d_%H%M%S)"
     [ -n "$OUT" ] || OUT="./ir_logs_${RANDOM}"
+  fi
+  if [ -z "$IOC_FILE" ]; then
+    local _sdir
+    _sdir="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+    if [ -n "$_sdir" ] && [ -f "$_sdir/ioc.txt" ]; then IOC_FILE="$_sdir/ioc.txt"; elif [ -f "./ioc.txt" ]; then IOC_FILE="./ioc.txt"; fi
   fi
   mkdir -p "$OUT" || { echo "cannot create OUT: $OUT" >&2; exit 1; }
   OUT="$(cd "$OUT" && pwd)"
@@ -214,6 +222,9 @@ init_run() {
 
   if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1; then USE_PY=1; else USE_PY=0; fi
 
+  if [ -z "$WIN_START" ]; then
+    WIN_START="$(date -d '24 hours ago' '+%Y-%m-%d %H:%M:%S' 2>/dev/null || true)"
+  fi
   if [ -n "$WIN_START" ]; then
     WIN_START_EPOCH=$(date -d "$WIN_START" +%s 2>/dev/null) || { echo "invalid --start time: $WIN_START" >&2; exit 2; }
     WIN_START_YEAR=$(date -d "$WIN_START" +%Y)

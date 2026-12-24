@@ -59,9 +59,12 @@ python .\ir_analyze.py E:\case\ir_logs --start "2026-11-26 00:00" --end "2026-11
 
 ```bash
 chmod +x ir_collect_linux.sh ir_analyze_linux.py
+sudo ./ir_collect_linux.sh                  # 零参数：最近 24 小时，输出 /tmp/ir_logs_<主机名>_<时间>，自动打包到 /tmp
 sudo ./ir_collect_linux.sh -s "2026-12-24 00:00" -e "2026-12-24 23:59" -i ioc.txt -o /tmp/ir_case
 python3 ir_analyze_linux.py /tmp/ir_case --start "2026-12-24 00:00" --end "2026-12-24 23:59" --ioc ioc.txt
 ```
+
+零参数直接执行时：时间窗默认最近 24 小时、输出目录默认 `/tmp/ir_logs_<主机名>_<时间>`、IOC 自动找脚本同目录或当前目录的 `ioc.txt`、采集完自动打包到 `/tmp/<输出目录名>.tar.gz` 并打印路径。
 
 **压缩输出**：采集结束默认把整个输出目录打包成 `/tmp/<输出目录名>.tar.gz`（`-z/--no-archive` 关闭，`--archive-dir DIR` 或环境变量 `IR_TMP_DIR` 改目录），stdout 打印 `archive=<路径>`；分析器默认把 `analysis.md / timeline.csv / ioc_hits.csv` 打包成 `/tmp/ir_analysis_<采集目录名>_<时间>.tar.gz`（`--no-archive` 关闭，`--archive-dir DIR` 改目录），stdout 打印 `archive=<路径>`。
 
@@ -69,10 +72,10 @@ python3 ir_analyze_linux.py /tmp/ir_case --start "2026-12-24 00:00" --end "2026-
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `-o, --out` | `./ir_logs_<主机名>_<时间>` | 输出目录（全部产物只落此处） |
-| `-s, --start` | 空 | 时间窗开始（本地时间 `YYYY-MM-DD HH:MM[:SS]`） |
+| `-o, --out` | `/tmp/ir_logs_<主机名>_<时间>`（`/tmp` 不可写则当前目录） | 输出目录（全部产物只落此处） |
+| `-s, --start` | 最近 24 小时 | 时间窗开始（本地时间 `YYYY-MM-DD HH:MM[:SS]`） |
 | `-e, --end` | 当前时间 | 时间窗结束 |
-| `-i, --ioc` | 空 | IOC 文件（每行一个失陷指标，写入 `meta/ioc.txt` 并做命中匹配） |
+| `-i, --ioc` | 自动找脚本同目录或当前目录的 `ioc.txt`（没有则空） | IOC 文件（每行一个失陷指标，写入 `meta/ioc.txt` 并做命中匹配） |
 | `-m, --max-file-mb` | 200 | 单文件上限 MB（超过保留尾部） |
 | `-t, --tail-mb` | 20 | 截尾时保留的尾部 MB |
 | `-c, --total-cap-mb` | 400 | 输出总量软上限 MB（0=不限） |
@@ -191,7 +194,7 @@ ir_logs_<host>_<ts>\
 
 ## 版本
 
-- Linux v1.2（2026-12-24）：对齐 Windows v1.5 的 M14——新增 `do_web` 模块（M2 web）：从 /etc/nginx、/etc/apache2、/etc/httpd、宝塔 `/www/server/*`、/usr/local nginx/apache/tomcat、/opt/tomcat 等配置解析 root/alias/DocumentRoot/access_log/error_log/CustomLog/appBase/docBase/AccessLogValve directory，发现 Web 根与自定义日志；自定义日志按时间窗补拷到 `logs/<原路径>` 并记 `meta/web_paths.txt`（ROOT/LOGPATH/COPIED_LOG/LOG_MISSING）；新增结构化 `webroot_recent.csv` 与可疑标记（含内容 WEBSHELL_HINT），分析器新增 `## Web 根目录与近期文件（M14）` 章节与 stdout `web:` 行；`test_linux.py` 夹具补配置解析/自定义日志/webshell 标记断言，`TEST_LINUX OK`。
+- Linux v1.3（2026-12-24）：零参数即可直接跑——`-s` 默认最近 24 小时、`-o` 默认 `/tmp/ir_logs_<主机名>_<时间>`（`/tmp` 不可写则当前目录）、`-i` 自动找脚本同目录或当前目录 `ioc.txt`；usage 与 README 同步更新；`TEST_LINUX OK`。\n- Linux v1.2（2026-12-24）：对齐 Windows v1.5 的 M14——新增 `do_web` 模块（M2 web）：从 /etc/nginx、/etc/apache2、/etc/httpd、宝塔 `/www/server/*`、/usr/local nginx/apache/tomcat、/opt/tomcat 等配置解析 root/alias/DocumentRoot/access_log/error_log/CustomLog/appBase/docBase/AccessLogValve directory，发现 Web 根与自定义日志；自定义日志按时间窗补拷到 `logs/<原路径>` 并记 `meta/web_paths.txt`（ROOT/LOGPATH/COPIED_LOG/LOG_MISSING）；新增结构化 `webroot_recent.csv` 与可疑标记（含内容 WEBSHELL_HINT），分析器新增 `## Web 根目录与近期文件（M14）` 章节与 stdout `web:` 行；`test_linux.py` 夹具补配置解析/自定义日志/webshell 标记断言，`TEST_LINUX OK`。
 - Linux v1.1（2026-12-24）：覆盖补强——修 glob 循环根目录前缀 bug（原 `for f in $R$GLOBS` 仅首个模式带根前缀，fake-root 测试下 `/www/wwwlogs` 等未命中）；新增 `meta/packages.txt`、`meta/tmp_suspicious.txt`、`meta/web_recent.txt`；日志/配置补宝塔（/www/wwwlogs、/www/server/*）、/usr/local nginx/apache/tomcat、/data 路径；持久化补 at 目录、rc*.d 与 systemd 链接；容器补 docker inspect；无 ss 回退 netstat；分析器 Web 分类补 `/www/wwwlogs` 及通用 access/error 日志；`TEST_LINUX OK`。
 - Linux v1.0（2026-12-24）：新增 Linux 版——`ir_collect_linux.sh`（bash 采集：时间窗过滤日志、/etc 与家目录配置与历史、cron/systemd/ld.so.preload 持久化、进程网络、容器、LVM/btrfs/ZFS 快照、数据库线索、IOC 命中、manifest.sha256；采集结束默认打包至 `/tmp/<输出目录名>.tar.gz`）+ `ir_analyze_linux.py`（标准库离线分析：SSH/sudo/Web 可疑请求/审计事件时间线 + IOC 命中；默认把分析产物打包至 `/tmp/ir_analysis_<目录名>_<时间>.tar.gz`）；`tests/test_linux.py`（bash -n + analyzer mock + Git Bash 伪造根目录采集，含压缩包校验）通过，输出 `TEST_LINUX OK`。
 - v1.4（2026-12-24）：四项补齐——M12 可疑进程内存转储与样本（Top N 评分、`proc\memory\`、`samples\`、`suspicious_processes.csv`）、浏览器全 Profile（Edge/Chrome/Firefox 的 History/Cookies/Login Data/Web Data/bookmarks 等）、M13 域控/容器线索（`domain\`：NTDS/GPO/SYSVOL，`meta\containers.txt`）、`ir_parse.py` 纯标准库结构化解析（hive→自启/服务/UserAssist/Amcache，浏览器 SQLite→历史/下载）；分析器自动调用并把解析摘要写进 `analysis.md`；GUI 增加「转储可疑进程内存并拷贝样本」勾选。已验证：M12 单测（ps_test8 候选 score5，minidump 996959B、样本 491520B、sha256 正常）、ir_parse 解析 out_v14 数据（autoruns=78 services=717 userassist=132 amcache=2 browser=1）、`test_gui` 通过。
