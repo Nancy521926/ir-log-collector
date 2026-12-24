@@ -1,0 +1,3 @@
+﻿Server,WebRoot,RelPath,Extension,Size,Mtime,Sha256,Flag
+iis,C:\inetpub\wwwroot,uploads/shell.aspx,.aspx,1234,2026-11-26 10:00:00,abc123,SUSPICIOUS_NAME
+iis,C:\inetpub\wwwroot,index.html,.html,100,2026-10-01 10:00:00,,

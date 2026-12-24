@@ -35,6 +35,7 @@ python .\ir_analyze.py E:\case\ir_logs --start "2026-11-26 00:00" --end "2026-11
 - 输出（UTF-8，csv 带 BOM）：`analysis.md`（结论速览 / 按天与状态码统计 / Top IP/URI/UA / 非2xx3xx URI / 时间窗分段摘要（≤6段）/ 新鲜度 stale/stopped / EventLog 覆盖缺口 / errors 与抽样说明 / NAT 提示（含 M8 摘要的代理行） / IOC 命中列表）、`timeline.csv`、`hits.csv`（含前后上下文）、`stats.json`。
 - 抽取字段：`ts,source,src_ip,method,uri,status,bytes,ua,host,extra`（nginx error 事件的 client/request/upstream/upstream_status/request_time）。
 - 自动调用 `ir_parse.py` 做结构化解析（见下）；解析摘要追加在 `analysis.md` 的「结构化解析」章节，分析器 stdout 另起一行 `parse: ...`。
+- 自动调用 `ir_evtx.py` 解析 `evtx_txt\*.xml`（M15 按时间窗导出的 Security/System/Application/PowerShell/TaskScheduler/WinRM/RDP/Defender/Sysmon 事件文本）：输出 `evtx_timeline.csv`（窗口内事件）、`evtx_suspicious.csv`（可疑进程/脚本/服务安装/账户变更/日志清空，带 score 与标签，自动忽略采集器自身的 PowerShell 脚本块）、`evtx_hits.csv`（IOC 命中事件字段）、`evtx_stats.json`，摘要追加在 `analysis.md` 的「Windows 事件日志解析（evtx_txt）」章节，stdout 另起一行 `evtx: ...`。同时读取 `webroot_recent.csv` / `meta\web_paths.txt`，追加「Web 根目录与近期文件（M14）」章节，stdout 另起一行 `web: ...`。
 
 ## 结构化解析器（ir_parse.py，纯标准库）
 
@@ -45,6 +46,8 @@ python .\ir_analyze.py E:\case\ir_logs --start "2026-11-26 00:00" --end "2026-11
 
 ## 现场证据（采集器）
 
+- **M14 Web 根目录 / 近期文件 / 自定义日志路径（v1.5）**：从 IIS `applicationHost.config`（`physicalPath` / `logFile directory`）、nginx `root|alias|access_log|error_log`、Apache `DocumentRoot|Alias|ErrorLog|CustomLog`、Tomcat `server.xml` 的 `appBase|docBase|AccessLogValve` 及常见默认目录（inetpub/wwwroot、C:\nginx\html、Apache htdocs、phpstudy、tomcat webapps 等）发现 Web 根；发现的自定义日志路径（绝对路径或相对站点根）补齐拷贝到 `<server>\logs\` 并记入 `meta\web_paths.txt`（ROOT / LOGPATH / COPIED_LOG / LOG_UNRESOLVED / LOG_MISSING）。对每个 Web 根在时间窗内（默认最近 7 天，可被 `-IncidentStart/-IncidentEnd` 覆盖）扫描近期变更的 Web 脚本/配置/可执行文件（深度≤8、最多 1000 行、≤10MB 计算 sha256，跳过 node_modules/.git/.svn），写 `webroot_recent.csv`（Flag：SUSPICIOUS_NAME / DOUBLE_EXT / RECENT）。
+- **M15 EVTX 事件文本导出（v1.5）**：按时间窗用 `wevtutil qe /q:"*[System[TimeCreated[@SystemTime>=... and <=...]]]" /f:xml /c:20000 /rd:true` 导出 Security、System、Application、PowerShell/Operational、Windows PowerShell、TaskScheduler、WinRM、RDP×2、Defender、Sysmon 到 `evtx_txt\<Channel>.xml`（UTF-8），覆盖/条数/截断信息写 `evtx_txt_info.txt`，供离线分析器解析。
 - **M12 可疑进程内存转储与样本**：按评分（热路径 temp/public/appdata、可疑命令参数如 -enc/-w hidden/下载执行、无签名）筛选 Top N 进程（默认 3，`-ProcDumpTop 3`）；对 Top N 用系统自带 `rundll32 comsvcs.dll MiniDump <pid> <dmp> full` 生成 `proc\memory\proc_<pid>_<name>.dmp`（上限 `-ProcDumpMaxMB` 300），并把映像拷贝到 `samples\<pid>_<name>` 同时记录 sha256 到 `proc\suspicious_processes.csv`；Top N 之外只记录不 hash/不 dump。
 - **M13 域控/容器**：发现 `C:\Windows\NTDS\NTDS.dit` 且管理员时经 VSS 快照拷贝 `domain\ntds.dit`、`domain\gpo\`（Policies）、`domain\sysvol\`；`domain\domain_info.txt` 记录域信息；`meta\containers.txt` 记录 docker/wsl 线索。
 - **浏览器全 Profile**：Edge / Chrome 遍历 `User Data\*\`（Default、Profile *、System Profile 等）收集 History、Login Data、Cookies、Web Data、Bookmarks、Preferences；Firefox 遍历 `Profiles\*` 收集 places.sqlite、cookies.sqlite、key4.db、logins.json、prefs.js、downloads.sqlite。

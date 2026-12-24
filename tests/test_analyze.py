@@ -66,6 +66,20 @@ def main():
                '已滚动', 'IOC', '窗口分段摘要']:
         assert kw in md, 'analysis.md 缺少: ' + kw
     assert '403' in md and '502' in md
+    # ---- v1.5: evtx_txt 解析 + webroot_recent
+    et = read_csv(os.path.join(out, 'evtx_timeline.csv'))
+    assert len(et) == 6, 'evtx_timeline rows=%d (expected 6)' % len(et)
+    assert any(x['event_id'] == '4624' and x['src_ip'] == '203.0.113.9' and x['logon_type'] == '10' for x in et), et
+    assert not any(x['src_ip'] == '203.0.113.99' for x in et), 'out-of-window evtx leaked'
+    es = read_csv(os.path.join(out, 'evtx_suspicious.csv'))
+    eids = set(x['event_id'] for x in es)
+    assert '4688' in eids and '4104' in eids and '7045' in eids and '1102' in eids, eids
+    eh = read_csv(os.path.join(out, 'evtx_hits.csv'))
+    assert any(h['ioc'] == '203.0.113.9' for h in eh), eh
+    assert any(h['ioc'] == '198.51.100.7' for h in eh), eh
+    assert 'Windows 事件日志解析' in md and '7045' in md and '203.0.113.9' in md, 'analysis.md 缺少 evtx 小节'
+    assert 'Web 根目录与近期文件' in md and 'shell.aspx' in md, 'analysis.md 缺少 web 小节'
+    assert 'evtx: events=6' in r.stdout.decode('utf-8', 'replace'), r.stdout
     print('TEST_ANALYZE OK: rows=%d hits=%d' % (len(rows), len(hits)))
 
 if __name__ == '__main__':

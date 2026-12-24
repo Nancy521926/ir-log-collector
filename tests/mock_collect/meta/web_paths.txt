@@ -1,0 +1,2 @@
+ROOT iis C:\inetpub\wwwroot (applicationHost.config)
+COPIED_LOG nginx D:\weblog\access.log -> nginx\logs\access.log

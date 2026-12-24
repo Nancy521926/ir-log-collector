@@ -745,9 +745,38 @@ def main(argv=None):
     except Exception as e:
         parse_extra = ' parse-fail: %s' % str(e)[:200]
 
+    # ---------------- Windows 事件文本（evtx_txt）与 Web 近期文件
+    web_extra = ''
+    ev_extra = ''
+    try:
+        import ir_evtx
+        wst, wmd = ir_evtx.run_web_report(root, outdir)
+        if wmd:
+            with io.open(os.path.join(outdir, 'analysis.md'), 'a', encoding='utf-8') as f:
+                f.write('\n## Web 根目录与近期文件（M14）\n' + '\n'.join(wmd) + '\n')
+            web_extra = 'web: roots=%d recent=%d flagged=%d' % (
+                wst.get('web_roots', 0), wst.get('web_recent_rows', 0), wst.get('web_flagged', 0))
+    except Exception as e:
+        web_extra = 'web-fail: ' + str(e)[:200]
+    try:
+        import ir_evtx
+        evr = ir_evtx.run_evtx(root, outdir, win_start, win_end, iocs, iocs_low, fmt_ts)
+        emd = evr.get('md') or []
+        if emd:
+            with io.open(os.path.join(outdir, 'analysis.md'), 'a', encoding='utf-8') as f:
+                f.write('\n## Windows 事件日志解析（evtx_txt）\n' + '\n'.join(emd) + '\n')
+        ev_extra = 'evtx: events=%d suspicious=%d ioc_hits=%d' % (
+            evr.get('in_window', 0), evr.get('suspicious', 0), evr.get('ioc_hits', 0))
+    except Exception as e:
+        ev_extra = 'evtx-fail: ' + str(e)[:200]
+
     print('analyzed: files=%d events=%d hits=%d out=%s' % (len(files), total, len(hits), outdir))
     if parse_extra:
         print(parse_extra.strip())
+    if web_extra:
+        print(web_extra)
+    if ev_extra:
+        print(ev_extra)
     return 0
 
 
