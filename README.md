@@ -1,6 +1,8 @@
-# 应急响应取证工具（ir_gui.py + ir_collect.ps1 + ir_analyze.py）
+# 应急响应取证工具（Windows: ir_gui.py + ir_collect.ps1 + ir_analyze.py ｜ Linux: ir_collect_linux.sh + ir_analyze_linux.py）
 
-轻量、只读的 Windows 应急响应取证工具：一键采集现场证据 + 本地离线分析。兼容 PowerShell 2.0 / .NET 2.0（Server 2008 R2）与 5.1，无外部依赖。
+轻量、只读的应急响应取证工具：一键采集现场证据 + 本地离线分析。
+- **Windows 版**：兼容 PowerShell 2.0 / .NET 2.0（Server 2008 R2）与 5.1，无外部依赖。
+- **Linux 版**：单个 bash 采集脚本 + Python3 标准库分析器，无第三方依赖。
 
 ## 最快用法
 
@@ -48,12 +50,52 @@ python .\ir_analyze.py E:\case\ir_logs --start "2026-11-26 00:00" --end "2026-11
 - **浏览器全 Profile**：Edge / Chrome 遍历 `User Data\*\`（Default、Profile *、System Profile 等）收集 History、Login Data、Cookies、Web Data、Bookmarks、Preferences；Firefox 遍历 `Profiles\*` 收集 places.sqlite、cookies.sqlite、key4.db、logins.json、prefs.js、downloads.sqlite。
 - **注册表完整 hive**：`registry_hives\` 导出 SYSTEM/SOFTWARE/SECURITY/SAM/DEFAULT，另经 VSS 取各用户 NTUSER.DAT 到 `shell\user_hives\`（用于离线解析 UserAssist/Shimcache/Amcache）。
 
+## Linux 版（ir_collect_linux.sh + ir_analyze_linux.py）
+
+把两个文件拷到目标机（建议 root 运行，无需安装任何东西；python3 可选，仅用于日志时间窗过滤）：
+
+```bash
+chmod +x ir_collect_linux.sh ir_analyze_linux.py
+sudo ./ir_collect_linux.sh -s "2026-12-24 00:00" -e "2026-12-24 23:59" -i ioc.txt -o /tmp/ir_case
+python3 ir_analyze_linux.py /tmp/ir_case --start "2026-12-24 00:00" --end "2026-12-24 23:59" --ioc ioc.txt
+```
+
+参数（`./ir_collect_linux.sh -h`）：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `-o, --out` | `./ir_logs_<主机名>_<时间>` | 输出目录（全部产物只落此处） |
+| `-s, --start` | 空 | 时间窗开始（本地时间 `YYYY-MM-DD HH:MM[:SS]`） |
+| `-e, --end` | 当前时间 | 时间窗结束 |
+| `-i, --ioc` | 空 | IOC 文件（每行一个失陷指标，写入 `meta/ioc.txt` 并做命中匹配） |
+| `-m, --max-file-mb` | 200 | 单文件上限 MB（超过保留尾部） |
+| `-t, --tail-mb` | 20 | 截尾时保留的尾部 MB |
+| `-c, --total-cap-mb` | 400 | 输出总量软上限 MB（0=不限） |
+| `-n, --no-journal` | 关 | 不采集 systemd journal |
+
+采集内容（只读，按模块记录到 `run_info.txt`；失败写 `errors.txt`）：
+- **meta/**：`host.txt`（主机/内核/发行版/CPU/内存/磁盘/SELinux）、`network.txt`（ip addr/route/neigh、ss 连接、resolv.conf、hosts、ARP、iptables/nft/firewalld/ufw）、`users.txt`（passwd、last/lastb、who、sudo 组、/proc/modules）
+- **logs/**：`auth.log`、`secure`、`syslog`、`messages`、`kern.log`、`cron`、`mail`、`ufw.log`、`fail2ban.log`、`audit/audit.log`、`dpkg.log`、`yum.log`、`dmesg.txt`、`nginx/apache/httpd/tomcat` 日志、`mysql/mariadb/redis/postgresql/rabbitmq/elasticsearch` 日志、`wtmp/btmp/lastlog` 及解码文本、`journal/journal.log`（journalctl 按时间窗导出，short-iso）+ `boots.txt`。文本日志按时间窗过滤（支持 ISO、`YYYY/MM/DD`、syslog `Mon DD HH:MM:SS`、Web `[dd/Mon/yyyy:...]`、Tomcat、auditd epoch）；无 python3 或超上限时退化为整文件/截尾拷贝。
+- **config/**：`/etc/passwd,shadow,group,gshadow,sudoers*,ssh*,pam.d,security,login.defs,profile*,cron*,systemd/system/*,init.d/*,ld.so.preload,ld.so.conf.d*,hosts*,resolv.conf,netplan,network*,iptables/ufw/nftables/firewalld,audit*,rsyslog*,logrotate*,nginx/apache2/httpd/tomcat/mysql/redis/postgresql/docker/containerd/kubernetes/samba/vsftpd 配置, autostart` 等；`root` 与 `/home/*` 的 `.ssh/authorized_keys/config/known_hosts`、`.bashrc/.profile/.zshrc/.config/autostart/*` 等。**history/**：各用户 `.*_history`（bash/zsh/mysql/psql/redis/python 等）。
+- **persistence/**：`cron.txt`（/etc/crontab、/etc/cron.d、/var/spool/cron、atq、crontab -l）、`systemd.txt`（自定义 unit 全文 + ExecStart 指向 /tmp、/dev/shm、/var/tmp、/home、/root 的可疑单元 + init.d）、`ld_preload_modules.txt`（ld.so.preload、modules）、`ssh_sudo_users.txt`（authorized_keys、sudoers.d、非系统 shell 用户、空口令账户）
+- **proc/**：`process.txt`（ps 全字段、lsof -i、systemctl list-units/timers/failed）
+- **containers/**：docker ps/images/info、podman、kubectl pods、/var/lib/docker/containers、/proc/1/cgroup
+- **snapshots/**：LVM（vgs/lvs/pvs）、device-mapper、btrfs subvolume/filesystem、zfs/zpool 快照、mdstat
+- **db/**：`db_info.txt`（数据库进程、数据目录清单、本机免密 mysql/mariadb 账户与库列表尝试）、`sqlite_files.txt`（/var/www /opt /srv /home /usr/local 下 ≤100MB 的 sqlite/db 线索）+ 前 20 个拷贝到 `db/sqlite/`
+- **ioc**：`meta/ioc.txt` + `ioc_hits.txt`（对 logs/config/history/persistence/proc 全量 `grep -F` 固定串匹配）
+- 其它：`summary.md`、`errors.txt`、`skipped_big.txt`、`run_info.txt`、`manifest.sha256`、`case_info.txt`
+
+分析器 `ir_analyze_linux.py`（Python3 标准库）：`python3 ir_analyze_linux.py <采集目录> [--start ...] [--end ...] [--ioc ioc.txt] [--out 默认 <采集目录>/analysis]`。解析 auth/secure（SSH 成功/失败/非法用户、sudo 命令、会话）、nginx/apache 访问与错误日志（可疑请求如 ../、union select、/etc/passwd、脚本注入等）、journal/system/cron/auditd 关键事件；自动读取 `meta/ioc.txt` 或 `--ioc` 做 IOC 命中。输出 `analysis.md`、`timeline.csv`（time,epoch,source,kind,sev,user,ip,summary）、`ioc_hits.csv`（time,file,line_no,indicator,line）。
+
+Linux 版限制：无图形界面（命令行）；不解析二进制日志（wtmp/btmp/lastlog 仅解码前 3000 行文本，sqlite 仅收集不解析）；不采集进程内存（Linux 无 comsvcs 等价物，需 LiME/AVML 等外部工具）；不解析 auditd 以外的二进制、不解析 journal 的 JSON 结构（按 short-iso 文本行分析）；不抓磁盘镜像/扇区工件；非 root 运行时部分 `/var/log`、`/etc/shadow`、`journal` 会缺（见 errors.txt）；不主动读取 live 容器的 namespace 内文件；本版本已在 Windows Git Bash 用伪造根目录（`IR_ROOT`）做过采集与分析器 mock 测试，尚未在真实 Linux 发行版上实机验证。
+
 ## 验收测试
 
 ```powershell
 python tests\make_mock.py && python tests\test_analyze.py    # 分析器 mock 测试（9 行，窗口过滤/IOC/格式断言）
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_collect.ps1   # 采集器测试（39 项）
 python tests\test_gui.py                                     # GUI 冒烟（时间窗校验 + 分析链路 + 一键取证链路，输出 TEST_GUI OK）
+python tests\test_linux.py                                   # Linux 版测试（bash -n + analyzer mock + Git Bash 伪造根目录采集，输出 TEST_LINUX OK）
 ```
 
 `test_collect.ps1` 覆盖：VRRP/HSRP/网关 MAC 与 nginx 多 server 块解析单测；管理员全量采集（产物完整、manifest sha256 抽验、summary 章节）；临时 `C:\nginx` mock（300MB access.log 头 1MB/尾 20MB 抽样、head/tail 大小、proxy_pass 识别、error 新于 access→stopped、freshness.csv 状态）；以 `NT AUTHORITY\LOCAL SERVICE` 计划任务模拟非管理员（run_info admin=False、summary 仍产出、`缺权限模块：M3`）。测试结束自动清理临时计划任务与 `C:\nginx`。
@@ -142,6 +184,7 @@ ir_logs_<host>_<ts>\
 
 ## 版本
 
+- Linux v1.0（2026-12-24）：新增 Linux 版——`ir_collect_linux.sh`（bash 采集：时间窗过滤日志、/etc 与家目录配置与历史、cron/systemd/ld.so.preload 持久化、进程网络、容器、LVM/btrfs/ZFS 快照、数据库线索、IOC 命中、manifest.sha256）+ `ir_analyze_linux.py`（标准库离线分析：SSH/sudo/Web 可疑请求/审计事件时间线 + IOC 命中）；`tests/test_linux.py`（bash -n + analyzer mock + Git Bash 伪造根目录采集）通过，输出 `TEST_LINUX OK`。
 - v1.4（2026-12-24）：四项补齐——M12 可疑进程内存转储与样本（Top N 评分、`proc\memory\`、`samples\`、`suspicious_processes.csv`）、浏览器全 Profile（Edge/Chrome/Firefox 的 History/Cookies/Login Data/Web Data/bookmarks 等）、M13 域控/容器线索（`domain\`：NTDS/GPO/SYSVOL，`meta\containers.txt`）、`ir_parse.py` 纯标准库结构化解析（hive→自启/服务/UserAssist/Amcache，浏览器 SQLite→历史/下载）；分析器自动调用并把解析摘要写进 `analysis.md`；GUI 增加「转储可疑进程内存并拷贝样本」勾选。已验证：M12 单测（ps_test8 候选 score5，minidump 996959B、样本 491520B、sha256 正常）、ir_parse 解析 out_v14 数据（autoruns=78 services=717 userassist=132 amcache=2 browser=1）、`test_gui` 通过。
 - v1.3（2026-12-24）：新增 M10 磁盘工件（VSS 快照 → `disk\$MFT`、`$UsnJrnl_J.csv`、`SRUDB.dat`、`Amcache.hve`）与 M11 内存镜像（`-MemDump` + 内置 `tools\winpmem_mini_x64_rc2.exe`，GUI 高级选项勾选）；实机跑通：`$MFT` 407.8MB/3 runs、USN CSV 67.5MB、errors 0、快照自动删除。
 - v1.2（2026-12-24）：完善 M9 补充取证——新增完整注册表 hive 导出（registry_hives\）、Defender 状态与排除项、BITS 任务、WLAN 配置、浏览器历史/书签、PowerShell 转录；与开源 DFIR 工具（Velociraptor、DFIR-ORC、Live-Forensicator、artifactcollector、KAPE）的取证覆盖面做了对照补齐（材料来源见下）。
