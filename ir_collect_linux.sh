@@ -4,7 +4,7 @@
 # 依赖：bash、coreutils、grep、sed、awk、find、sha256sum；python3 可选（用于日志时间窗过滤）
 set -u
 
-VERSION="1.1"
+VERSION="1.2"
 R="${IR_ROOT:-}"          # 仅测试用：伪造根目录；生产留空
 OUT=""
 WIN_START=""; WIN_END=""
@@ -340,20 +340,135 @@ do_meta() {
   } > "$OUT/meta/tmp_suspicious.txt" 2>&1
   trim_file "$OUT/meta/tmp_suspicious.txt"
 
-  # Web/应用目录近期变更文件（按时间窗，最多 500 条，便于找 webshell/落地脚本）
+  return 0
+}
+
+# M2 web：从 Web 配置发现根目录与自定义日志路径，补拷日志并扫描近期文件（对齐 Windows v1.5 M14）
+do_web() {
+  local pat f d v mt size fp base lowbase flags ext sha relpath wr relweb n=0
+  local cfg_files=() scan_roots=()
+  local CFG_PATS=(
+    "/etc/nginx/nginx.conf" "/etc/nginx/conf.d/*.conf" "/etc/nginx/sites-enabled/*" "/etc/nginx/sites-available/*"
+    "/etc/apache2/apache2.conf" "/etc/apache2/sites-enabled/*" "/etc/apache2/conf-enabled/*"
+    "/etc/httpd/conf/httpd.conf" "/etc/httpd/conf.d/*.conf"
+    "/www/server/nginx/conf/nginx.conf" "/www/server/nginx/conf/vhost/*.conf"
+    "/www/server/apache/conf/httpd.conf" "/www/server/apache/conf/vhost/*.conf"
+    "/www/server/panel/vhost/nginx/*.conf" "/www/server/panel/vhost/apache/*.conf" "/www/server/panel/vhost/tomcat/*.xml"
+    "/usr/local/nginx/conf/nginx.conf" "/usr/local/nginx/conf/vhost/*.conf"
+    "/usr/local/apache/conf/httpd.conf" "/usr/local/apache/conf/extra/*.conf"
+    "/usr/local/tomcat/conf/server.xml" "/opt/tomcat/conf/server.xml" "/opt/tomcat*/conf/server.xml"
+  )
+  local raw="$OUT/meta/.web_raw.txt" roots_s="$OUT/meta/.web_roots.txt" logs_s="$OUT/meta/.web_logs.txt"
+  : > "$raw"
+  for pat in "${CFG_PATS[@]}"; do
+    for f in $R$pat; do
+      [ -f "$f" ] && cfg_files+=("$f")
+    done
+  done
+  if [ "${#cfg_files[@]}" -gt 0 ]; then
+    awk '
+      function clean(x) { gsub(/;|"/, "", x); gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+      {
+        line = $0; sub(/^[ \t]+/, "", line)
+        if (line == "" || substr(line, 1, 1) == "#") next
+        n = split(line, a, /[ \t]+/)
+        k = tolower(a[1])
+        if (k == "root" || k == "documentroot") {
+          v = clean(a[2]); if (substr(v, 1, 1) == "/") print "ROOT\t" v
+        } else if (k == "alias") {
+          v = (n >= 3) ? a[3] : a[2]; v = clean(v)
+          if (substr(v, 1, 1) == "/") print "ROOT\t" v
+        } else if (k == "access_log" || k == "error_log" || k == "errorlog" || k == "customlog") {
+          v = clean(a[2]); if (substr(v, 1, 1) == "/") print "LOGPATH\t" v
+        }
+      }' "${cfg_files[@]}" >> "$raw" 2>/dev/null
+    grep -hoE '(appBase|docBase|directory)="[^"]+"' "${cfg_files[@]}" 2>/dev/null | awk -F'"' '{
+      k = $1; sub(/=$/, "", k); v = $2
+      if (substr(v, 1, 1) == "/") {
+        if (k == "appBase" || k == "docBase") print "ROOT\t" v; else print "LOGPATH\t" v
+      }
+    }' >> "$raw"
+  fi
+  awk -F'\t' '$1 == "ROOT" && $2 != "" { print $2 }' "$raw" | sort -u > "$roots_s"
+  awk -F'\t' '$1 == "LOGPATH" && $2 != "" { print $2 }' "$raw" | sort -u > "$logs_s"
+  for d in /var/www /var/www/html /www/wwwroot /usr/share/nginx/html /var/lib/tomcat*/webapps /opt/tomcat/webapps /usr/local/tomcat/webapps /data/www /home/wwwroot; do
+    [ -d "$R$d" ] && echo "$d" >> "$roots_s"
+  done
+  sort -u "$roots_s" -o "$roots_s"
   {
-    echo "== Web/应用目录近期变更（php/jsp/aspx/sh/py/pl/war/jar；窗口=${WIN_START:-最近3天} ~ ${WIN_END:-现在}；最多 500 条）=="
-    local roots=() d
-    for d in /var/www /www /opt /srv /home; do [ -d "$R$d" ] && roots+=("$R$d"); done
-    if [ "${#roots[@]}" -gt 0 ]; then
-      if [ -n "$WIN_START" ]; then
-        tmo 60 find "${roots[@]}" -maxdepth 6 -xdev -type f \( -name '*.php' -o -name '*.phtml' -o -name '*.jsp' -o -name '*.jspx' -o -name '*.asp' -o -name '*.aspx' -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.war' -o -name '*.jar' \) -newermt "@$WIN_START_EPOCH" ! -newermt "@$((WIN_END_EPOCH + 1))" -printf '%TY-%Tm-%Td %TH:%TM:%TS %10s %p\n' 2>/dev/null | sort | tail -n 500
+    echo "# Web 根目录与自定义日志路径发现（M2 web）"
+    while IFS= read -r v; do [ -n "$v" ] && echo "ROOT $v"; done < "$roots_s"
+    while IFS= read -r v; do [ -n "$v" ] && echo "LOGPATH $v"; done < "$logs_s"
+    while IFS= read -r v; do
+      [ -n "$v" ] || continue
+      if [ -f "$R$v" ]; then
+        collect_log "$R$v" "${v#/}"
+        echo "COPIED_LOG $v"
       else
-        tmo 60 find "${roots[@]}" -maxdepth 6 -xdev -type f \( -name '*.php' -o -name '*.phtml' -o -name '*.jsp' -o -name '*.jspx' -o -name '*.asp' -o -name '*.aspx' -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.war' -o -name '*.jar' \) -mtime -3 -printf '%TY-%Tm-%Td %TH:%TM:%TS %10s %p\n' 2>/dev/null | sort | tail -n 500
+        echo "LOG_MISSING $v"
       fi
+    done < "$logs_s"
+  } > "$OUT/meta/web_paths.txt" 2>&1
+
+  local lines="$OUT/meta/.web_lines.txt" csv="$OUT/webroot_recent.csv"
+  : > "$lines"
+  for d in /var/www /www /opt /srv /home; do
+    [ -d "$R$d" ] && scan_roots+=("$d")
+  done
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    [ -d "$R$d" ] && scan_roots+=("$d")
+  done < "$roots_s"
+  if [ "${#scan_roots[@]}" -gt 0 ]; then
+    for d in "${scan_roots[@]}"; do
+      if [ -n "$WIN_START" ]; then
+        tmo 60 find "$R$d" -maxdepth 8 -xdev -type f \( -iname '*.php' -o -iname '*.phtml' -o -iname '*.php5' -o -iname '*.php7' -o -iname '*.phar' -o -iname '*.jsp' -o -iname '*.jspx' -o -iname '*.asp' -o -iname '*.aspx' -o -iname '*.ashx' -o -iname '*.asmx' -o -iname '*.sh' -o -iname '*.py' -o -iname '*.pl' -o -iname '*.war' -o -iname '*.jar' -o -iname '*.php.*' -o -iname '*.jsp.*' -o -iname '*.asp.*' -o -iname '*.aspx.*' \) -newermt "@$WIN_START_EPOCH" ! -newermt "@$((WIN_END_EPOCH + 1))" -printf '%TY-%Tm-%Td %TH:%TM:%TS\t%s\t%p\n' 2>/dev/null >> "$lines"
+      else
+        tmo 60 find "$R$d" -maxdepth 8 -xdev -type f \( -iname '*.php' -o -iname '*.phtml' -o -iname '*.php5' -o -iname '*.php7' -o -iname '*.phar' -o -iname '*.jsp' -o -iname '*.jspx' -o -iname '*.asp' -o -iname '*.aspx' -o -iname '*.ashx' -o -iname '*.asmx' -o -iname '*.sh' -o -iname '*.py' -o -iname '*.pl' -o -iname '*.war' -o -iname '*.jar' -o -iname '*.php.*' -o -iname '*.jsp.*' -o -iname '*.asp.*' -o -iname '*.aspx.*' \) -mtime -7 -printf '%TY-%Tm-%Td %TH:%TM:%TS\t%s\t%p\n' 2>/dev/null >> "$lines"
+      fi
+    done
+  fi
+  awk -F'\t' '!seen[$3]++' "$lines" | head -n 1000 > "$lines.u"; mv "$lines.u" "$lines"
+
+  echo "Server,WebRoot,RelPath,Extension,Size,Mtime,Sha256,Flag" > "$csv"
+  {
+    echo "== Web/应用目录近期变更（窗口=${WIN_START:-最近7天} ~ ${WIN_END:-现在}；最多 1000 条；详见 webroot_recent.csv）=="
+  } > "$OUT/meta/web_recent.txt"
+  while IFS=$'\t' read -r mt size fp; do
+    [ -n "$fp" ] || continue
+    relpath="${fp#"$R"}"
+    wr="-"; relweb="$relpath"
+    for d in "${scan_roots[@]}"; do
+      case "$relpath" in
+        "$d"/*) if [ "$wr" = "-" ] || [ "${#d}" -gt "${#wr}" ]; then wr="$d"; relweb="${relpath#"$d"/}"; fi ;;
+      esac
+    done
+    base="$(basename "$fp")"
+    ext="$(printf '%s' "${base##*.}" | tr 'A-Z' 'a-z')"
+    lowbase="$(printf '%s' "$base" | tr 'A-Z' 'a-z')"
+    flags="RECENT"
+    if printf '%s' "$lowbase" | grep -Eiq '^(eval|cmd|shell|webshell|wso|b374k|behinder|godzilla|caidao|hack|backdoor|upload|1|xx|mm|test)[0-9]*\.(php[0-9]?|phtml|phar|jsp|jspx|asp|aspx|sh|py|pl)$' || printf '%s' "$lowbase" | grep -Eiq '(webshell|backdoor|godzilla|behinder|b374k|wso)'; then
+      flags="$flags;SUSPICIOUS_NAME"
     fi
-  } > "$OUT/meta/web_recent.txt" 2>&1
-  trim_file "$OUT/meta/web_recent.txt"
+    if printf '%s' "$lowbase" | grep -Eiq '\.(php[0-9]?|phtml|phar|jsp|jspx|asp|aspx|ashx|asmx)\.(jpg|jpeg|png|gif|ico|bmp|txt|zip|rar|7z|bak|old|tmp|dat)$'; then
+      flags="$flags;DOUBLE_EXT"
+    fi
+    case "$ext" in
+      php|php5|php7|phtml|phar|jsp|jspx|asp|aspx|ashx|asmx|sh|py|pl)
+        if [ "$size" -le 10485760 ] 2>/dev/null && grep -aEiq 'eval[[:space:]]*\([[:space:]]*(\$_(POST|GET|REQUEST|COOKIE|SERVER)|base64_decode|gzinflate|gzuncompress|str_rot13)|assert[[:space:]]*\([[:space:]]*\$_(POST|GET|REQUEST|COOKIE)|(shell_exec|passthru|system|popen)[[:space:]]*\([[:space:]]*\$_(POST|GET|REQUEST|COOKIE)|Runtime\.getRuntime\(\)\.exec\(|ProcessBuilder\(' "$fp" 2>/dev/null; then
+          flags="$flags;WEBSHELL_HINT"
+        fi ;;
+    esac
+    sha="-"
+    if [ "$size" -le 10485760 ] 2>/dev/null && command -v sha256sum >/dev/null 2>&1; then
+      sha="$(sha256sum "$fp" 2>/dev/null | cut -d' ' -f1)"
+      [ -n "$sha" ] || sha="-"
+    fi
+    printf '%s,%s,%s,%s,%s,%s,%s,%s\n' "-" "$wr" "$relweb" "$ext" "$size" "$mt" "$sha" "$flags" >> "$csv"
+    printf '%s %s %s %s %s\n' "$mt" "$size" "$sha" "$flags" "$relpath" >> "$OUT/meta/web_recent.txt"
+    n=$((n + 1))
+  done < "$lines"
+  rm -f "$raw" "$roots_s" "$logs_s" "$lines"
   return 0
 }
 
@@ -679,6 +794,7 @@ main() {
   parse_args "$@"
   init_run $args_copy
   run_mod "M1 meta" do_meta
+run_mod "M2 web" do_web
   run_mod "M2 proc/containers" do_containers
   run_mod "M3 logs" do_logs
   run_mod "M4 config" do_config

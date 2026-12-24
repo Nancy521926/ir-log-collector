@@ -21,7 +21,7 @@ import tempfile
 import time
 from collections import Counter
 
-VERSION = "1.0"
+VERSION = "1.1"
 MAX_EVENTS = 200000
 MAX_IOC_HITS = 5000
 MAX_FILE_MB = 300
@@ -373,6 +373,46 @@ class Analyzer(object):
         except OSError as e:
             log("warn: read %s: %s" % (rel, e))
 
+    def load_web_info(self):
+        info = {"roots": [], "logpaths": [], "copied": 0, "missing": 0, "unresolved": 0,
+                "recent": 0, "flagged": 0, "flag_counts": {}, "items": []}
+        wp = os.path.join(self.root, "meta", "web_paths.txt")
+        if os.path.isfile(wp):
+            for line in open(wp, encoding="utf-8", errors="replace"):
+                s = line.strip()
+                if s.startswith("ROOT "):
+                    info["roots"].append(s[5:].strip())
+                elif s.startswith("LOGPATH "):
+                    info["logpaths"].append(s[8:].strip())
+                elif s.startswith("COPIED_LOG "):
+                    info["copied"] += 1
+                elif s.startswith("LOG_MISSING "):
+                    info["missing"] += 1
+                elif s.startswith("LOG_UNRESOLVED "):
+                    info["unresolved"] += 1
+        csvp = os.path.join(self.root, "webroot_recent.csv")
+        if os.path.isfile(csvp):
+            with open(csvp, encoding="utf-8-sig", errors="replace", newline="") as f:
+                for row in csv.DictReader(f):
+                    info["recent"] += 1
+                    flags = [x.strip() for x in (row.get("Flag") or "").split(";") if x.strip()]
+                    bad = [x for x in flags if x != "RECENT"]
+                    if bad:
+                        info["flagged"] += 1
+                        for x in bad:
+                            info["flag_counts"][x] = info["flag_counts"].get(x, 0) + 1
+                        if len(info["items"]) < 30:
+                            info["items"].append((row.get("WebRoot", "-"), row.get("RelPath", ""), ";".join(bad)))
+        else:
+            txt = os.path.join(self.root, "meta", "web_recent.txt")
+            if os.path.isfile(txt):
+                for line in open(txt, encoding="utf-8", errors="replace"):
+                    s = line.strip()
+                    if s and not s.startswith("=="):
+                        info["recent"] += 1
+        self.web = info
+        return info
+
     def walk(self):
         logs_dir = os.path.join(self.root, "logs")
         if os.path.isdir(logs_dir):
@@ -482,6 +522,20 @@ class Analyzer(object):
         else:
             L.append("- 无")
         L.append("")
+        L.append("## Web 根目录与近期文件（M14）")
+        L.append("")
+        w = getattr(self, "web", None) or {}
+        L.append("- Web 根目录 **%d** 个；自定义日志路径 **%d** 条（已拷贝 **%d**、缺失 **%d**、未解析 **%d**）" % (
+            len(w.get("roots", [])), len(w.get("logpaths", [])), w.get("copied", 0),
+            w.get("missing", 0), w.get("unresolved", 0)))
+        L.append("- 时间窗内近期 Web 文件 **%d** 个，其中带可疑标记 **%d** 个（详见采集目录 webroot_recent.csv）" % (
+            w.get("recent", 0), w.get("flagged", 0)))
+        fc = w.get("flag_counts") or {}
+        if fc:
+            L.append("- 标记分布：" + "、".join("%s=%d" % (k, v) for k, v in sorted(fc.items(), key=lambda x: -x[1])))
+        for wr, rp, fl in (w.get("items") or [])[:20]:
+            L.append("  - `%s/%s` [%s]" % (wr, rp, fl))
+        L.append("")
         L.append("## 审计事件（audit）类型")
         if self.audit_types:
             for k, v in self.audit_types.most_common(20):
@@ -535,8 +589,10 @@ class Analyzer(object):
     def run(self):
         self.load_iocs()
         self.walk()
+        self.load_web_info()
         tpath, hpath, mpath = self.write_outputs()
         print("analyzed: files=%d events=%d ioc_hits=%d out=%s" % (self.files_scanned, len(self.events), len(self.hits), self.out_dir))
+        print("web: roots=%d recent=%d flagged=%d" % (len(self.web.get("roots", [])), self.web.get("recent", 0), self.web.get("flagged", 0)))
         print("timeline=%s" % tpath)
         print("hits=%s" % hpath)
         apath = self.archive_outputs()

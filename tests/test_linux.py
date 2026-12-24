@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -59,6 +60,8 @@ def test_analyzer():
         ]) + "\n")
         write_f(os.path.join(d, "config", "etc", "passwd"), "root:x:0:0:root:/root:/bin/bash\n")
         write_f(os.path.join(d, "meta", "ioc.txt"), "203.0.113.9\nevil.example\n")
+        write_f(os.path.join(d, "meta", "web_paths.txt"), "# web\nROOT /www/wwwroot/site\nLOGPATH /www/wwwlogs/site_custom.log\nCOPIED_LOG /www/wwwlogs/site_custom.log\nLOG_MISSING /www/wwwlogs/none.log\n")
+        write_f(os.path.join(d, "webroot_recent.csv"), "Server,WebRoot,RelPath,Extension,Size,Mtime,Sha256,Flag\n-,/www/wwwroot/site,shell.php,php,32,2026-12-24 10:00:00,-,RECENT;SUSPICIOUS_NAME;WEBSHELL_HINT\n")
 
         arch_dir = os.path.join(d, "tmp_arch")
         r = subprocess.run([PY, ANALYZER, d, "--start", "2026-12-24 00:00", "--end", "2026-12-24 23:59",
@@ -84,6 +87,8 @@ def test_analyzer():
         assert "192.0.2.99" not in tl, "outside-window auth event leaked"
         assert "/old" not in tl, "outside-window web event leaked"
         assert "continuation line" not in tl
+        assert "web:" in r.stdout, "no web line: " + r.stdout
+        assert "Web 根目录与近期文件（M14）" in md and "shell.php" in md, "web section missing"
         print("analyzer mock OK")
         return d
     except Exception:
@@ -137,6 +142,16 @@ def test_collector_bash():
         ]) + "\n")
         write_f(os.path.join(d, "www", "server", "nginx", "conf", "nginx.conf"), "server { listen 80; }\n")
         write_f(os.path.join(d, "tmp", "evil.sh"), "#!/bin/sh\nid\n")
+        write_f(os.path.join(d, "etc", "nginx", "conf.d", "site.conf"),
+                "server {\n    listen 80;\n    root /www/wwwroot/site;\n    access_log /www/wwwlogs/site_custom.log;\n    error_log /www/wwwlogs/site_err.log;\n}\n")
+        write_f(os.path.join(d, "www", "wwwlogs", "site_custom.log"),
+                '203.0.113.9 - - [24/Dec/2026:10:00:00 +0800] "GET /shell.php?cmd=id HTTP/1.1" 200 10 "-" "curl/7.68"\n')
+        write_f(os.path.join(d, "www", "wwwroot", "site", "shell.php"), "<?php eval($_POST['x']); ?>\n")
+        write_f(os.path.join(d, "www", "wwwroot", "site", "img", "logo.php.jpg"), "GIF89a\n")
+        mt = time.mktime(time.strptime("2026-12-24 10:00:00", "%Y-%m-%d %H:%M:%S"))
+        for fp in (os.path.join(d, "www", "wwwroot", "site", "shell.php"),
+                   os.path.join(d, "www", "wwwroot", "site", "img", "logo.php.jpg")):
+            os.utime(fp, (mt, mt))
 
         msys_root = to_msys_path(d)
         msys_out = to_msys_path(os.path.join(d, "out"))
@@ -172,6 +187,14 @@ bash "$3" -o "$4" -s "2026-12-24 00:00" -e "2026-12-24 23:59" -n
         assert "evil.sh" in tmp_txt, "tmp suspicious listing missing"
         assert os.path.exists(os.path.join(out_dir, "meta", "packages.txt")), "packages list missing"
         assert os.path.exists(os.path.join(out_dir, "meta", "web_recent.txt")), "web_recent missing"
+        wp = open(os.path.join(out_dir, "meta", "web_paths.txt"), encoding="utf-8", errors="replace").read()
+        assert "ROOT /www/wwwroot/site" in wp, "web root not discovered: " + wp[:300]
+        assert "LOGPATH /www/wwwlogs/site_custom.log" in wp, "custom log path not discovered"
+        assert "COPIED_LOG /www/wwwlogs/site_custom.log" in wp, "custom log not recorded"
+        assert os.path.exists(os.path.join(out_dir, "logs", "www", "wwwlogs", "site_custom.log")), "custom log not collected"
+        wcsv = open(os.path.join(out_dir, "webroot_recent.csv"), encoding="utf-8", errors="replace").read()
+        assert "WEBSHELL_HINT" in wcsv and "SUSPICIOUS_NAME" in wcsv, "webshell flags missing: " + wcsv[:600]
+        assert "logo.php.jpg" in wcsv and "DOUBLE_EXT" in wcsv, "double ext flag missing"
         arch_path = os.path.join(d, "arch", "out.tar.gz")
         assert os.path.exists(arch_path), "collector archive missing"
         import tarfile
