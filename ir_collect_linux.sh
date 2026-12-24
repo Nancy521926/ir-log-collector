@@ -4,7 +4,7 @@
 # 依赖：bash、coreutils、grep、sed、awk、find、sha256sum；python3 可选（用于日志时间窗过滤）
 set -u
 
-VERSION="1.0"
+VERSION="1.1"
 R="${IR_ROOT:-}"          # 仅测试用：伪造根目录；生产留空
 OUT=""
 WIN_START=""; WIN_END=""
@@ -273,6 +273,7 @@ do_meta() {
     command -v ip >/dev/null 2>&1 && tmo 15 ip neigh 2>&1
     command -v ss >/dev/null 2>&1 && tmo 20 ss -tulpn 2>&1
     command -v ss >/dev/null 2>&1 && tmo 20 ss -tnp 2>&1
+    command -v ss >/dev/null 2>&1 || { command -v netstat >/dev/null 2>&1 && tmo 20 netstat -tulpn 2>&1; }
     echo "== /etc/resolv.conf =="; cat "$R/etc/resolv.conf" 2>/dev/null
     echo "== /etc/hosts =="; cat "$R/etc/hosts" 2>/dev/null
     echo "== /proc/net/arp =="; cat "$R/proc/net/arp" 2>/dev/null
@@ -314,6 +315,45 @@ do_meta() {
     command -v systemctl >/dev/null 2>&1 && tmo 20 systemctl --failed --no-pager 2>&1
   } > "$OUT/proc/process.txt" 2>&1
   trim_file "$OUT/proc/process.txt"
+
+  # 软件包清单（便于离线核对版本/漏洞）
+  {
+    echo "== 已安装软件包 =="
+    if command -v rpm >/dev/null 2>&1; then tmo 30 rpm -qa 2>/dev/null | sort
+    elif command -v dpkg-query >/dev/null 2>&1; then tmo 30 dpkg-query -W -f='${Package} ${Version} ${Status}\n' 2>/dev/null
+    fi
+    echo "== 最近安装/升级（dpkg/yum/dnf 日志尾部）=="
+    tail -n 300 "$R/var/log/dpkg.log" 2>/dev/null
+    tail -n 300 "$R/var/log/yum.log" 2>/dev/null
+    tail -n 300 "$R/var/log/dnf.log" 2>/dev/null
+  } > "$OUT/meta/packages.txt" 2>&1
+  trim_file "$OUT/meta/packages.txt"
+
+  # 常见落地目录（/tmp /var/tmp /dev/shm）可疑文件
+  {
+    echo "== /tmp /var/tmp /dev/shm 列表 =="
+    for d in /tmp /var/tmp /dev/shm; do
+      [ -d "$R$d" ] && { echo "--- $d"; ls -la "$R$d" 2>/dev/null | head -n 200; }
+    done
+    echo "== 可疑可执行/脚本（maxdepth 3）=="
+    tmo 30 find "$R/tmp" "$R/var/tmp" "$R/dev/shm" -maxdepth 3 -type f \( -perm -u+x -o -name '*.sh' -o -name '*.py' -o -name '*.elf' -o -name '*.bin' -o -name '*.out' \) 2>/dev/null | head -n 200
+  } > "$OUT/meta/tmp_suspicious.txt" 2>&1
+  trim_file "$OUT/meta/tmp_suspicious.txt"
+
+  # Web/应用目录近期变更文件（按时间窗，最多 500 条，便于找 webshell/落地脚本）
+  {
+    echo "== Web/应用目录近期变更（php/jsp/aspx/sh/py/pl/war/jar；窗口=${WIN_START:-最近3天} ~ ${WIN_END:-现在}；最多 500 条）=="
+    local roots=() d
+    for d in /var/www /www /opt /srv /home; do [ -d "$R$d" ] && roots+=("$R$d"); done
+    if [ "${#roots[@]}" -gt 0 ]; then
+      if [ -n "$WIN_START" ]; then
+        tmo 60 find "${roots[@]}" -maxdepth 6 -xdev -type f \( -name '*.php' -o -name '*.phtml' -o -name '*.jsp' -o -name '*.jspx' -o -name '*.asp' -o -name '*.aspx' -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.war' -o -name '*.jar' \) -newermt "@$WIN_START_EPOCH" ! -newermt "@$((WIN_END_EPOCH + 1))" -printf '%TY-%Tm-%Td %TH:%TM:%TS %10s %p\n' 2>/dev/null | sort | tail -n 500
+      else
+        tmo 60 find "${roots[@]}" -maxdepth 6 -xdev -type f \( -name '*.php' -o -name '*.phtml' -o -name '*.jsp' -o -name '*.jspx' -o -name '*.asp' -o -name '*.aspx' -o -name '*.sh' -o -name '*.py' -o -name '*.pl' -o -name '*.war' -o -name '*.jar' \) -mtime -3 -printf '%TY-%Tm-%Td %TH:%TM:%TS %10s %p\n' 2>/dev/null | sort | tail -n 500
+      fi
+    fi
+  } > "$OUT/meta/web_recent.txt" 2>&1
+  trim_file "$OUT/meta/web_recent.txt"
   return 0
 }
 
@@ -326,10 +366,13 @@ do_logs() {
   done
 
   # Web/数据库/中间件日志（通配）
-  local GLOBS="/var/log/nginx/*.log /var/log/apache2/*.log /var/log/httpd/*_log /var/log/tomcat*/*.log /var/log/tomcat*/*.out /var/log/mysql/*.log /var/log/mariadb/*.log /var/log/redis/*.log /var/log/redis_*.log /var/log/postgresql/*.log /var/log/rabbitmq/*.log /var/log/elasticsearch/*.log /var/log/vsftpd.log /var/log/pure-ftpd/*.log /var/log/proftpd/* /var/log/zabbix/*.log /var/log/grafana/*.log /var/log/containers/*.log /var/log/pods/*/*.log"
-  for f in $R$GLOBS; do
-    [ -f "$f" ] || continue
-    collect_log "$f" "$(rel_of "$f")"
+  local GLOBS="/var/log/nginx/*.log /var/log/apache2/*.log /var/log/httpd/*_log /var/log/tomcat*/*.log /var/log/tomcat*/*.out /var/log/mysql/*.log /var/log/mariadb/*.log /var/log/redis/*.log /var/log/redis_*.log /var/log/postgresql/*.log /var/log/rabbitmq/*.log /var/log/elasticsearch/*.log /var/log/vsftpd.log /var/log/pure-ftpd/*.log /var/log/proftpd/* /var/log/zabbix/*.log /var/log/grafana/*.log /var/log/containers/*.log /var/log/pods/*/*.log /www/wwwlogs/*.log /www/server/nginx/logs/*.log /www/server/apache/logs/*.log /usr/local/nginx/logs/*.log /usr/local/apache/logs/*.log /usr/local/tomcat/logs/*.log /opt/*/logs/*.log /opt/*/log/*.log"
+  local pat
+  for pat in $GLOBS; do
+    for f in $R$pat; do
+      [ -f "$f" ] || continue
+      collect_log "$f" "$(rel_of "$f")"
+    done
   done
 
   # 二进制登录记录
@@ -389,6 +432,10 @@ do_config() {
     "/etc/dconf/db/*" "/etc/xdg/autostart/*"
     "/etc/ssl/openssl.cnf" "/etc/modules" "/etc/modules-load.d/*" "/etc/sysctl.conf" "/etc/sysctl.d/*"
     "/etc/aliases" "/etc/mail/*" "/etc/zabbix/*" "/etc/grafana/*" "/etc/prometheus/*" "/etc/nagios/*"
+    "/www/server/nginx/conf/*" "/www/server/nginx/conf/*/*" "/www/server/apache/conf/*" "/www/server/apache/conf/*/*"
+    "/www/server/php/*/etc/php.ini" "/www/server/php/*/etc/php-fpm.conf" "/www/server/cron/*" "/www/server/panel/vhost/*"
+    "/usr/local/nginx/conf/*" "/usr/local/nginx/conf/*/*" "/usr/local/apache/conf/*" "/usr/local/tomcat/conf/*"
+    "/data/wwwlogs/*" "/data/nginx/*" "/data/apache/*"
   )
   for pat in "${CFG_PATTERNS[@]}"; do
     for f in $R$pat; do
@@ -427,6 +474,7 @@ do_persistence() {
     echo; echo "== at 队列 =="; command -v atq >/dev/null 2>&1 && tmo 10 atq 2>&1
     echo; echo "== /etc/cron.* 列表 =="; ls -la "$R"/etc/cron.* 2>/dev/null
     echo; echo "== crontab -l (当前用户) =="; command -v crontab >/dev/null 2>&1 && tmo 10 crontab -l 2>&1
+    echo; echo "== at 任务目录 =="; ls -la "$R"/var/spool/at* 2>/dev/null | head -n 100
   } > "$OUT/persistence/cron.txt" 2>&1
   trim_file "$OUT/persistence/cron.txt"
 
@@ -439,6 +487,8 @@ do_persistence() {
     grep -rnE '^(ExecStart|ExecStartPre|ExecStartPost)=.*(/tmp/|/dev/shm/|/var/tmp/|/home/|/root/)' $R/etc/systemd/system $R/usr/lib/systemd/system 2>/dev/null | head -n 200
     echo; echo "== init 脚本 =="; ls -la "$R"/etc/init.d 2>/dev/null | head -n 200
     grep -rlE '/tmp/|/dev/shm/|/var/tmp/' "$R"/etc/init.d 2>/dev/null | head -n 50
+    echo; echo "== rc*.d 启动链接 =="; ls -la "$R"/etc/rc*.d 2>/dev/null | head -n 300
+    echo; echo "== /etc/systemd/system 链接 =="; ls -la "$R"/etc/systemd/system 2>/dev/null | head -n 200
   } > "$OUT/persistence/systemd.txt" 2>&1
   trim_file "$OUT/persistence/systemd.txt"
 
@@ -473,6 +523,11 @@ do_containers() {
     echo "== docker ps -a =="; command -v docker >/dev/null 2>&1 && tmo 20 docker ps -a --no-trunc 2>&1
     echo; echo "== docker images =="; command -v docker >/dev/null 2>&1 && tmo 20 docker images --digests 2>&1
     echo; echo "== docker info =="; command -v docker >/dev/null 2>&1 && tmo 20 docker info 2>&1
+    echo; echo "== docker inspect（运行中容器，前 5000 行）=="
+    if command -v docker >/dev/null 2>&1; then
+      local ids; ids=$(tmo 10 docker ps -q 2>/dev/null | tr '\n' ' ')
+      [ -n "$ids" ] && tmo 20 docker inspect $ids 2>&1 | head -n 5000
+    fi
     echo; echo "== docker 目录 =="; ls -la "$R/var/lib/docker/containers" 2>&1 | head -n 100
     echo; echo "== podman =="; command -v podman >/dev/null 2>&1 && tmo 20 podman ps -a 2>&1
     echo; echo "== kubectl =="; command -v kubectl >/dev/null 2>&1 && tmo 20 kubectl get pods -A -o wide 2>&1 | head -n 100

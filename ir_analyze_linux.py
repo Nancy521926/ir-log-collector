@@ -129,6 +129,14 @@ def classify(rel):
         if "access" in b:
             return "web_access"
         return "web_other"
+    if "wwwlogs" in low:
+        if "error" in b:
+            return "web_error"
+        return "web_access"
+    if "access" in b and b.endswith((".log", ".txt", "_log")):
+        return "web_access"
+    if b.endswith(("error.log", "error_log", "error.txt")):
+        return "web_error"
     if "cron" in b:
         return "cron"
     if "audit" in low:
