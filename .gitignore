@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.run.log
+
+# 测试与运行产物（采集输出很大，不入库）
+tests/out_*/
+tests/mock_collect/analysis/
+out_*/
+*.evtx
+*.raw
+*.dmp
+*.zip
+
+# 原始需求文档（含真实案件 IP/主机信息，不公开）
+应急响应日志提取器_提示词.md

@@ -1,0 +1,3 @@
+Channel,Status,Enabled,MaxSize_Records,MaxSize_MB,Retention,NumberOfLogRecords,OldestEvent,NewestEvent,Rolled,LogFile
+Security,OK,True,20971520,20,false,27971,2026-11-25 00:00:00,2026-11-28 00:00:00,**已滚动，事件窗口缺失**,Security.evtx
+System,OK,True,20971520,20,false,6000,2026-11-01 00:00:00,2026-11-28 00:00:00,NO,Security.evtx

@@ -1,0 +1,3 @@
+server,kind,file,size,mtime,age_hours,state,note
+nginx,access,nginx\logs\access.log,300000000,2026-11-26 23:59:59,670,stopped,access 停写（error 最新晚 3h+）
+nginx,error,nginx\logs\error.log,2048,2026-11-27 01:00:00,600,active,

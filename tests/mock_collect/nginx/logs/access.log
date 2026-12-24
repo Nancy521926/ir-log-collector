@@ -1,0 +1,6 @@
+192.0.2.2 [26/Nov/2026:00:00:03 +0800] "GET /api/user?id=1 HTTP/1.1" 200 512 upstream=198.51.100.24:8085 upstream_status=200 rt=0.012 urt=0.011
+192.0.2.2 [26/Nov/2026:08:15:00 +0800] "POST /app/login_submit.php HTTP/1.1" 502 0 upstream=198.51.100.24:8085 upstream_status=502 rt=0.5 urt=0.5
+192.0.2.2 [26/Nov/2026:13:00:01 +0800] "GET /admin/../login HTTP/1.1" 403 153 upstream=- upstream_status=- rt=0.001 urt=-
+192.0.2.2 [27/Nov/2026:09:30:00 +0800] "GET /static/app.js HTTP/1.1" 304 0 upstream=198.51.100.24:8085 upstream_status=304 rt=0.002 urt=0.002
+192.0.2.2 [27/Nov/2026:23:59:59 +0800] "GET /evil-scan HTTP/1.1" 200 100 upstream=198.51.100.24:8085 upstream_status=200 rt=0.2 urt=0.2
+192.0.2.2 [29/Nov/2026:00:00:01 +0800] "GET /out-of-window HTTP/1.1" 200 1 upstream=198.51.100.24:8085 upstream_status=200 rt=0.1 urt=0.1
