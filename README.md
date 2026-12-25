@@ -21,6 +21,8 @@ python .\ir_analyze.py E:\case\ir_logs --start "2026-11-26 00:00" --end "2026-11
 
 双击 `启动界面.bat`，或 `python ir_gui.py`。tkinter 标准库实现，无第三方依赖；界面只负责传参与展示，底下调用的仍是同一套 ir_collect.ps1 / ir_analyze.py。
 
+启动器查找顺序：`python\pythonw.exe`（随工具附带的便携 Python 3.10 精简运行时，约 34MB，无需目标机安装 Python）→ PATH 里的 `pythonw.exe` / `pyw.exe` → 常见安装路径（`D:\Base\apps\python310\current`、`%LocalAppData%\Programs\Python\Python310`、`%ProgramFiles%\Python310`）→ PATH 里的 `python.exe`（控制台版窗口）→ 都没有则改用系统自带 PowerShell 直接采集（默认最近 24 小时，只采集；输出目录 `C:\case\ir_logs_<主机>_<时间>`，拷回分析机再跑 `ir_analyze.py`）。拷到目标机时请把整个文件夹（含 `python\`）一起拷走。
+
 - **一键取证**：**开始一键取证** 只读采集当前主机的全部应急现场（系统/安全/应用日志、Web 日志与配置、服务与进程、启动项与注册表、账户与计划任务、网络配置与连接、数据库线索、PowerShell 历史、用户目录痕迹、Prefetch、卷影副本、磁盘工件、浏览器全 Profile、可疑进程内存转储与样本、域控/容器线索、IOC 等），采集成功后自动调用分析器（含结构化解析），完成后按勾选自动打开报告。
 - 取证时间段：开始/结束（`YYYY-MM-DD HH:MM`），带「最近 24 小时 / 3 天 / 7 天」快捷填充；默认最近 24 小时。
 - **高级选项**默认折叠：输出目录（留空 `C:\case\ir_logs_<主机>_<时间>`）、IOC 文件（可选，每行一个失陷指标）、单文件上限 / 尾部保留 / 总量上限 / SOC 日志天数（默认 200 / 20 / 400 / 3）、「完成后自动打开分析报告」、「同时抓内存镜像（体积大）」、「转储可疑进程内存并拷贝样本（Top3，需管理员）」。
@@ -198,6 +200,7 @@ ir_logs_<host>_<ts>\
 - Linux v1.1（2026-12-24）：覆盖补强——修 glob 循环根目录前缀 bug（原 `for f in $R$GLOBS` 仅首个模式带根前缀，fake-root 测试下 `/www/wwwlogs` 等未命中）；新增 `meta/packages.txt`、`meta/tmp_suspicious.txt`、`meta/web_recent.txt`；日志/配置补宝塔（/www/wwwlogs、/www/server/*）、/usr/local nginx/apache/tomcat、/data 路径；持久化补 at 目录、rc*.d 与 systemd 链接；容器补 docker inspect；无 ss 回退 netstat；分析器 Web 分类补 `/www/wwwlogs` 及通用 access/error 日志；`TEST_LINUX OK`。
 - Linux v1.0（2026-12-24）：新增 Linux 版——`ir_collect_linux.sh`（bash 采集：时间窗过滤日志、/etc 与家目录配置与历史、cron/systemd/ld.so.preload 持久化、进程网络、容器、LVM/btrfs/ZFS 快照、数据库线索、IOC 命中、manifest.sha256；采集结束默认打包至 `/tmp/<输出目录名>.tar.gz`）+ `ir_analyze_linux.py`（标准库离线分析：SSH/sudo/Web 可疑请求/审计事件时间线 + IOC 命中；默认把分析产物打包至 `/tmp/ir_analysis_<目录名>_<时间>.tar.gz`）；`tests/test_linux.py`（bash -n + analyzer mock + Git Bash 伪造根目录采集，含压缩包校验）通过，输出 `TEST_LINUX OK`。
 - v1.4（2026-12-24）：四项补齐——M12 可疑进程内存转储与样本（Top N 评分、`proc\memory\`、`samples\`、`suspicious_processes.csv`）、浏览器全 Profile（Edge/Chrome/Firefox 的 History/Cookies/Login Data/Web Data/bookmarks 等）、M13 域控/容器线索（`domain\`：NTDS/GPO/SYSVOL，`meta\containers.txt`）、`ir_parse.py` 纯标准库结构化解析（hive→自启/服务/UserAssist/Amcache，浏览器 SQLite→历史/下载）；分析器自动调用并把解析摘要写进 `analysis.md`；GUI 增加「转储可疑进程内存并拷贝样本」勾选。已验证：M12 单测（ps_test8 候选 score5，minidump 996959B、样本 491520B、sha256 正常）、ir_parse 解析 out_v14 数据（autoruns=78 services=717 userassist=132 amcache=2 browser=1）、`test_gui` 通过。
+- v1.4（2026-12-25）：`启动界面.bat` 修复目标机无 `pythonw` 报错——不再依赖写死的 `D:\Base\...`，按「随包便携运行时 `python\` → PATH pythonw/pyw → 常见安装路径 → PATH python → PowerShell 直接采集」逐级回退；工具目录新增精简便携 Python 3.10 运行时 `python\`（约 34MB，含 tkinter/tcl、sqlite3、标准库；已实测可启动 `ir_gui.py`）；README 同步部署说明。
 - v1.3（2026-12-24）：新增 M10 磁盘工件（VSS 快照 → `disk\$MFT`、`$UsnJrnl_J.csv`、`SRUDB.dat`、`Amcache.hve`）与 M11 内存镜像（`-MemDump` + 内置 `tools\winpmem_mini_x64_rc2.exe`，GUI 高级选项勾选）；实机跑通：`$MFT` 407.8MB/3 runs、USN CSV 67.5MB、errors 0、快照自动删除。
 - v1.2（2026-12-24）：完善 M9 补充取证——新增完整注册表 hive 导出（registry_hives\）、Defender 状态与排除项、BITS 任务、WLAN 配置、浏览器历史/书签、PowerShell 转录；与开源 DFIR 工具（Velociraptor、DFIR-ORC、Live-Forensicator、artifactcollector、KAPE）的取证覆盖面做了对照补齐（材料来源见下）。
 - v1.1（2026-12-24）：新增 M9 补充取证（DNS 缓存、会话、SMB、防火墙规则、PowerShell 历史、用户目录痕迹、Prefetch、卷影副本、数据库线索）；注册表扩展 Winlogon / AppInit_DLLs / SessionManager；GUI 改为「一键取证」（采集成功自动分析，高级选项折叠）。
